@@ -8,6 +8,15 @@ function salvaAccesso(t) { try { localStorage.setItem('accesso_' + CHIAVE, t); }
 var PEZZO = 4 * 1024 * 1024;   // multiplo di 256 KB, come chiede Drive
 var DATI = null;
 var NUOVO = '__nuovo__';
+var ARCHIVIATI = {};        // id -> nome dei progetti archiviati
+var CARICAMENTO = false;    // true mentre un file sta salendo: avviso se si chiude la scheda
+var AVVISO_FILE_DATO = false;
+
+window.addEventListener('beforeunload', function (e) {
+  if (!CARICAMENTO) return;
+  e.preventDefault();
+  e.returnValue = '';
+});
 
 function el(tag, attr, figli) {
   var e = document.createElement(tag);
@@ -115,11 +124,21 @@ function avvio() {
   DATI = d;
   document.getElementById('saluto').textContent = 'Ciao ' + d.firma + ' · ' + d.cliente;
   var s = document.getElementById('progetto');
+  s.innerHTML = '';
   d.progetti.forEach(function (p) { s.appendChild(el('option', { value: p.id, testo: p.nome })); });
   s.appendChild(el('option', { value: NUOVO, testo: '+ Apri un nuovo progetto' }));
+  ARCHIVIATI = {};
+  if (d.archiviati && d.archiviati.length) {
+    var gruppo = el('optgroup', { label: 'Progetti archiviati' });
+    d.archiviati.forEach(function (p) {
+      ARCHIVIATI[p.id] = p.nome;
+      gruppo.appendChild(el('option', { value: p.id, testo: p.nome + ' (archiviato)' }));
+    });
+    s.appendChild(gruppo);
+  }
   var ultimo = null;
   try { ultimo = localStorage.getItem('progetto'); } catch (e) {}
-  if (ultimo && d.progetti.some(function (p) { return p.id === ultimo; })) s.value = ultimo;
+  if (ultimo && (d.progetti.some(function (p) { return p.id === ultimo; }) || ARCHIVIATI[ultimo])) s.value = ultimo;
   document.getElementById('caricamento').classList.add('nascosto');
   document.getElementById('nuova').classList.remove('nascosto');
   document.getElementById('elenco').classList.remove('nascosto');
@@ -130,13 +149,41 @@ function avvio() {
 document.getElementById('progetto').addEventListener('change', cambiaProgetto);
 document.getElementById('aggiorna').addEventListener('click', caricaElenco);
 document.getElementById('invia').addEventListener('click', invia);
+document.getElementById('archivia').addEventListener('click', archiviaORiattiva);
+document.getElementById('f-fonti').addEventListener('change', function () { AVVISO_FILE_DATO = false; mostraFonti(); });
+document.getElementById('testo').addEventListener('input', function () { AVVISO_FILE_DATO = false; });
+
+function dimensione(byte) {
+  if (byte >= 1024 * 1024) return (byte / 1024 / 1024).toFixed(1).replace('.', ',') + ' MB';
+  return Math.max(1, Math.round(byte / 1024)) + ' KB';
+}
+
+function mostraFonti() {
+  var files = document.getElementById('f-fonti').files;
+  var box = document.getElementById('elenco-fonti');
+  box.innerHTML = '';
+  var totale = 0;
+  Array.prototype.forEach.call(files, function (f) {
+    totale += f.size;
+    box.appendChild(el('div', { testo: '• ' + f.name + ' (' + dimensione(f.size) + ')' }));
+  });
+  // Circa 1 MB ogni 2 secondi: solo un ordine di grandezza per chi carica file pesanti.
+  if (totale > 20 * 1024 * 1024) {
+    box.appendChild(el('div', { testo: 'Totale ' + dimensione(totale) + ': il caricamento può richiedere qualche minuto. Non chiudere la pagina finché non compare «Richiesta inviata».' }));
+  }
+}
 
 function progettoScelto() { return document.getElementById('progetto').value; }
 
 function cambiaProgetto() {
   var nuovo = progettoScelto() === NUOVO;
-  document.getElementById('campi-progetto').classList.toggle('nascosto', nuovo);
+  var archiviato = !!ARCHIVIATI[progettoScelto()];
+  document.getElementById('campi-progetto').classList.toggle('nascosto', nuovo || archiviato);
   document.getElementById('campi-nuovo').classList.toggle('nascosto', !nuovo);
+  document.getElementById('invia').classList.toggle('nascosto', archiviato);
+  document.getElementById('nota-archiviato').classList.toggle('nascosto', !archiviato);
+  document.getElementById('azioni-progetto').classList.add('nascosto');
+  messaggio('esito-archivia', '', '');
   messaggio('esito-invio', '', '');
   if (!nuovo) { try { localStorage.setItem('progetto', progettoScelto()); } catch (e) {} }
   caricaElenco();
@@ -157,6 +204,7 @@ function caricaElenco() {
     if (!p.richieste.length) r.appendChild(el('p', { classe: 'aiuto', testo: 'Ancora nessuna richiesta.' }));
     p.richieste.forEach(function (q, i) { r.appendChild(disegnaRichiesta(q, i === 0)); });
     p.file.forEach(function (gruppo) { f.appendChild(disegnaCartella(gruppo)); });
+    preparaArchivia(p);
   }).catch(function (err) {
     r.innerHTML = '';
     r.appendChild(el('div', { classe: 'messaggio errore', testo: err.message }));
@@ -253,7 +301,57 @@ function scarica(pulsante, id, formato) {
   });
 }
 
+// ------------------------------------------------------------------ archiviare un progetto
+
+function preparaArchivia(p) {
+  var box = document.getElementById('azioni-progetto');
+  if (p.generali) { box.classList.add('nascosto'); return; }
+  var b = document.getElementById('archivia');
+  b.dataset.conferma = '';
+  b.dataset.azione = p.archiviato ? 'riattiva' : 'archivia';
+  b.dataset.nome = p.nome;
+  b.textContent = p.archiviato ? 'Riattiva il progetto' : 'Archivia il progetto';
+  document.getElementById('aiuto-archivia').textContent = p.archiviato
+    ? 'Il progetto torna tra quelli attivi e puoi di nuovo inviare richieste.'
+    : 'Quando il lavoro è finito: il progetto esce dall\'elenco e non viene più lavorato. I file restano e si possono sempre consultare tra i «Progetti archiviati»; puoi riattivarlo quando vuoi.';
+  box.classList.remove('nascosto');
+}
+
+function archiviaORiattiva() {
+  var b = document.getElementById('archivia');
+  var archivia = b.dataset.azione === 'archivia';
+  if (archivia && !b.dataset.conferma) {
+    // Doppio clic voluto: niente finestre del browser, la conferma sta nel pulsante.
+    b.dataset.conferma = '1';
+    b.textContent = 'Confermi? Archivia «' + b.dataset.nome + '»';
+    setTimeout(function () {
+      if (b.dataset.conferma && !b.disabled) { b.dataset.conferma = ''; b.textContent = 'Archivia il progetto'; }
+    }, 8000);
+    return;
+  }
+  var id = progettoScelto();
+  b.disabled = true;
+  messaggio('esito-archivia', 'info', archivia ? 'Archivio il progetto…' : 'Riattivo il progetto…');
+  chiama(archivia ? 'pArchivia' : 'pRiattiva', K, id).then(function (r) {
+    if (archivia) { try { localStorage.removeItem('progetto'); } catch (e) {} }
+    return avvio().then(function () {
+      if (archivia) {
+        messaggio('esito-invio', 'ok', 'Progetto «' + r.nome + '» archiviato. Lo trovi in fondo all\'elenco dei progetti, tra quelli archiviati.');
+      } else {
+        document.getElementById('progetto').value = id;
+        try { localStorage.setItem('progetto', id); } catch (e) {}
+        cambiaProgetto();
+        messaggio('esito-invio', 'ok', 'Progetto «' + r.nome + '» di nuovo attivo.');
+      }
+    });
+  }).catch(function (err) { messaggio('esito-archivia', 'errore', err.message); })
+    .then(function () { b.disabled = false; });
+}
+
 // ------------------------------------------------------------------ invio
+
+// Il testo parla di un file? Serve ad avvisare chi dimentica di sceglierlo (caso del 17/11/2026).
+var PAROLE_FILE = /allegat|caricat|carico |in allegato|\bfile\b|\bpdf\b|excel|xlsx|\bword\b|docx|listino nuovo|nuovo listino|versione nuova/i;
 
 function leggiPezzo(file, inizio, fine) {
   return new Promise(function (ok, ko) {
@@ -297,11 +395,15 @@ function invia() {
     testo = document.getElementById('testo').value.trim();
     if (!testo) return messaggio('esito-invio', 'errore', 'Scrivi cosa vuoi che faccia.');
     cartella = progetto;
-    [['f-bozza', 'bozza'], ['f-correzioni', 'correzioni'], ['f-fonti', 'fonte']].forEach(function (c) {
-      Array.prototype.forEach.call(document.getElementById(c[0]).files, function (f) { daCaricare.push({ file: f, tipo: c[1] }); });
-    });
+    Array.prototype.forEach.call(document.getElementById('f-fonti').files, function (f) { daCaricare.push({ file: f, tipo: 'fonte' }); });
+    if (!daCaricare.length && PAROLE_FILE.test(testo) && !AVVISO_FILE_DATO) {
+      AVVISO_FILE_DATO = true;
+      return messaggio('esito-invio', 'errore', 'Nel testo parli di un file, ma non ne hai scelto nessuno da caricare. Se il file serve, sceglilo in «Fonti». Se invece è già stato caricato prima, premi di nuovo «Invia richiesta».');
+    }
   }
+  AVVISO_FILE_DATO = false;
   pulsante.disabled = true;
+  CARICAMENTO = daCaricare.length > 0;
   var caricati = [];
   var catena = Promise.resolve();
   daCaricare.forEach(function (x, i) {
@@ -316,10 +418,11 @@ function invia() {
     return chiama('pInviaRichiesta', K, cartella, testo, caricati);
   }).then(function (r) {
     messaggio('esito-invio', 'ok', 'Richiesta ' + r.numero + ' inviata. Riceverai un\'email quando è pronta; di solito ci vuole meno di mezz\'ora.');
-    ['testo', 'n-prodotto', 'n-note', 'f-bozza', 'f-correzioni', 'f-fonti'].forEach(function (id) { document.getElementById(id).value = ''; });
+    ['testo', 'n-prodotto', 'n-note', 'f-fonti'].forEach(function (id) { document.getElementById(id).value = ''; });
+    mostraFonti();
     caricaElenco();
   }).catch(function (err) {
     var gia = caricati.length ? ' I file già caricati sono in 01-Fonti: ' + caricati.join(', ') + '. Per riprovare, non serve ricaricarli: citali nel testo.' : '';
     messaggio('esito-invio', 'errore', err.message + gia);
-  }).then(function () { pulsante.disabled = false; });
+  }).then(function () { pulsante.disabled = false; CARICAMENTO = false; });
 }
