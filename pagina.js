@@ -208,24 +208,70 @@ function cambiaProgetto() {
 
 // ------------------------------------------------------------------ richieste e file
 
+// Finché c'è una richiesta in coda o in lavorazione, la pagina si aggiorna da sola ogni minuto
+// (solo con la scheda in primo piano). Se non cambia niente non ridisegna, così non chiude ciò che
+// si sta leggendo.
+var AUTO_TIMER = null;
+var AUTO_IMPRONTA = '';
+var IN_CORSO = { attesa: 1, coda: 1, lavoro: 1 };
+
+function impronta(p) {
+  return JSON.stringify(p.richieste.map(function (q) { return [q.numero, q.stato.testo, q.risposte.length]; })) +
+    JSON.stringify(p.file.map(function (g) { return g.elementi.length; }));
+}
+
+function programmaAggiornamento(p) {
+  clearTimeout(AUTO_TIMER);
+  var inCorso = p.richieste.some(function (q) { return IN_CORSO[q.stato.codice]; });
+  var nota = document.getElementById('nota-aggiornamento');
+  var ora = new Date().toLocaleTimeString('it-IT', { hour: '2-digit', minute: '2-digit' });
+  nota.textContent = inCorso ? 'Stato aggiornato alle ' + ora + ': la pagina si aggiorna da sola ogni minuto.' : '';
+  if (inCorso) AUTO_TIMER = setTimeout(aggiornaDaSolo, 60000);
+}
+
+function aggiornaDaSolo() {
+  if (document.visibilityState !== 'visible') { AUTO_TIMER = 'in-attesa'; return; }
+  var id = progettoScelto() === NUOVO ? DATI.radiceId : progettoScelto();
+  chiama('pProgetto', K, id).then(function (p) {
+    var adesso = progettoScelto() === NUOVO ? DATI.radiceId : progettoScelto();
+    if (adesso !== id) return;   // nel frattempo è stato scelto un altro progetto
+    if (impronta(p) !== AUTO_IMPRONTA) disegnaElenco(p); else programmaAggiornamento(p);
+  }).catch(function () { AUTO_TIMER = setTimeout(aggiornaDaSolo, 60000); });
+}
+
+document.addEventListener('visibilitychange', function () {
+  if (document.visibilityState === 'visible' && AUTO_TIMER === 'in-attesa') aggiornaDaSolo();
+});
+
 function caricaElenco() {
   var id = progettoScelto() === NUOVO ? DATI.radiceId : progettoScelto();
   var r = document.getElementById('richieste');
   var f = document.getElementById('file');
+  clearTimeout(AUTO_TIMER);
   r.innerHTML = '';
   f.innerHTML = '';
   r.appendChild(el('div', { classe: 'messaggio info', testo: 'Leggo le richieste…' }));
   chiama('pProgetto', K, id).then(function (p) {
+    if ((progettoScelto() === NUOVO ? DATI.radiceId : progettoScelto()) !== id) return;
+    disegnaElenco(p);
+  }).catch(function (err) {
+    r.innerHTML = '';
+    r.appendChild(el('div', { classe: 'messaggio errore', testo: err.message }));
+  });
+}
+
+function disegnaElenco(p) {
+    var r = document.getElementById('richieste');
+    var f = document.getElementById('file');
+    f.innerHTML = '';
+    AUTO_IMPRONTA = impronta(p);
     document.getElementById('titolo-elenco').textContent = p.generali ? 'Richieste generali (nuovi progetti)' : 'Richieste e risposte — ' + p.nome;
     r.innerHTML = '';
     if (!p.richieste.length) r.appendChild(el('p', { classe: 'aiuto', testo: 'Ancora nessuna richiesta.' }));
     p.richieste.forEach(function (q, i) { r.appendChild(disegnaRichiesta(q, i === 0)); });
     p.file.forEach(function (gruppo) { f.appendChild(disegnaCartella(gruppo)); });
     preparaArchivia(p);
-  }).catch(function (err) {
-    r.innerHTML = '';
-    r.appendChild(el('div', { classe: 'messaggio errore', testo: err.message }));
-  });
+    programmaAggiornamento(p);
 }
 
 function disegnaRichiesta(q, aperta) {
