@@ -11,9 +11,11 @@ var NUOVO = '__nuovo__';
 var ARCHIVIATI = {};        // id -> nome dei progetti archiviati
 var CARICAMENTO = false;    // true mentre un file sta salendo: avviso se si chiude la scheda
 var AVVISO_FILE_DATO = false;
+var FONTI = [];             // file scelti: si aggiungono a ogni scelta, partono solo con «Invia richiesta»
 
 window.addEventListener('beforeunload', function (e) {
-  if (!CARICAMENTO) return;
+  // Avviso anche se ci sono file scelti ma la richiesta non è stata inviata: non sono ancora caricati.
+  if (!CARICAMENTO && !FONTI.length) return;
   e.preventDefault();
   e.returnValue = '';
 });
@@ -150,7 +152,17 @@ document.getElementById('progetto').addEventListener('change', cambiaProgetto);
 document.getElementById('aggiorna').addEventListener('click', caricaElenco);
 document.getElementById('invia').addEventListener('click', invia);
 document.getElementById('archivia').addEventListener('click', archiviaORiattiva);
-document.getElementById('f-fonti').addEventListener('change', function () { AVVISO_FILE_DATO = false; mostraFonti(); });
+document.getElementById('f-fonti').addEventListener('change', function () {
+  // Il browser sostituisce la scelta precedente: qui invece i file nuovi si aggiungono a quelli già scelti.
+  var campo = this;
+  Array.prototype.forEach.call(campo.files, function (f) {
+    var doppio = FONTI.some(function (g) { return g.name === f.name && g.size === f.size && g.lastModified === f.lastModified; });
+    if (!doppio) FONTI.push(f);
+  });
+  campo.value = '';
+  AVVISO_FILE_DATO = false;
+  mostraFonti();
+});
 document.getElementById('testo').addEventListener('input', function () { AVVISO_FILE_DATO = false; });
 
 function dimensione(byte) {
@@ -159,14 +171,19 @@ function dimensione(byte) {
 }
 
 function mostraFonti() {
-  var files = document.getElementById('f-fonti').files;
   var box = document.getElementById('elenco-fonti');
   box.innerHTML = '';
+  if (!FONTI.length) return;
   var totale = 0;
-  Array.prototype.forEach.call(files, function (f) {
+  box.appendChild(el('div', { testo: FONTI.length === 1 ? 'File scelto:' : FONTI.length + ' file scelti:' }));
+  FONTI.forEach(function (f, i) {
     totale += f.size;
-    box.appendChild(el('div', { testo: '• ' + f.name + ' (' + dimensione(f.size) + ')' }));
+    box.appendChild(el('div', null, [
+      '• ' + f.name + ' (' + dimensione(f.size) + ') ',
+      el('button', { classe: 'piccolo', type: 'button', testo: 'togli', click: function () { FONTI.splice(i, 1); mostraFonti(); } })
+    ]));
   });
+  box.appendChild(el('div', { classe: 'nota-invio', testo: 'Puoi aggiungere altri file scegliendoli di nuovo. I file non sono ancora caricati: partono quando premi «Invia richiesta».' }));
   // Circa 1 MB ogni 2 secondi: solo un ordine di grandezza per chi carica file pesanti.
   if (totale > 20 * 1024 * 1024) {
     box.appendChild(el('div', { testo: 'Totale ' + dimensione(totale) + ': il caricamento può richiedere qualche minuto. Non chiudere la pagina finché non compare «Richiesta inviata».' }));
@@ -395,7 +412,7 @@ function invia() {
     testo = document.getElementById('testo').value.trim();
     if (!testo) return messaggio('esito-invio', 'errore', 'Scrivi cosa vuoi che faccia.');
     cartella = progetto;
-    Array.prototype.forEach.call(document.getElementById('f-fonti').files, function (f) { daCaricare.push({ file: f, tipo: 'fonte' }); });
+    FONTI.forEach(function (f) { daCaricare.push({ file: f, tipo: 'fonte' }); });
     if (!daCaricare.length && PAROLE_FILE.test(testo) && !AVVISO_FILE_DATO) {
       AVVISO_FILE_DATO = true;
       return messaggio('esito-invio', 'errore', 'Nel testo parli di un file, ma non ne hai scelto nessuno da caricare. Se il file serve, sceglilo in «Fonti». Se invece è già stato caricato prima, premi di nuovo «Invia richiesta».');
@@ -419,6 +436,7 @@ function invia() {
   }).then(function (r) {
     messaggio('esito-invio', 'ok', 'Richiesta ' + r.numero + ' inviata. Riceverai un\'email quando è pronta; di solito ci vuole meno di mezz\'ora.');
     ['testo', 'n-prodotto', 'n-note', 'f-fonti'].forEach(function (id) { document.getElementById(id).value = ''; });
+    FONTI = [];
     mostraFonti();
     caricaElenco();
   }).catch(function (err) {
