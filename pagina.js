@@ -293,6 +293,7 @@ function disegnaRichiesta(q, aperta) {
       if (b.tipo !== 'voce') lista = null;
       if (b.tipo === 'titolo') r.appendChild(el('h3', { testo: testoDi(b) }));
       else if (b.tipo === 'sottotitolo') r.appendChild(el('p', null, [el('strong', null, pezzi(b))]));
+      else if (b.tipo !== 'tabella' && conFile(b)) { lista = null; schedeFile(b).forEach(function (x) { r.appendChild(x); }); }
       else if (b.tipo === 'voce') {
         if (!lista) { lista = el('ul'); r.appendChild(lista); }
         lista.appendChild(el('li', null, pezzi(b)));
@@ -322,11 +323,46 @@ function pezzi(b) {
   return out;
 }
 
+function conFile(b) { return (b.parti || []).some(function (p) { return p.fileId; }); }
+
+// Ogni file prodotto in una scheda a sé: tipo, nome, pulsanti. Il testo fuori dal link
+// (es. "– 12 domande") resta sotto il nome.
+function schedeFile(b) {
+  var altro = (b.parti || []).filter(function (p) { return !p.fileId; }).map(function (p) { return p.t; })
+    .join('').replace(/^[\s:–—-]+|[\s:–—-]+$/g, '');
+  return (b.parti || []).filter(function (p) { return p.fileId; }).map(function (p) {
+    var tipo = tipoDocumento(p.fileNome || p.t);
+    return el('div', { classe: 'scheda-file ' + tipo.classe }, [
+      el('div', { classe: 'info' }, [
+        el('div', { classe: 'etichetta', testo: tipo.testo }),
+        el('div', { classe: 'nome', testo: p.fileNome || p.t }),
+        altro ? el('div', { classe: 'data', testo: altro }) : null
+      ]),
+      el('div', { classe: 'pulsanti' }, pulsantiFile(p.fileId, p.fileTipo, p.fileNome || p.t))
+    ]);
+  });
+}
+
+function tipoDocumento(nome) {
+  if (/domande.*ufficio.?tecnico/i.test(nome)) return { classe: 'tecnico', testo: 'Domande per l\'ufficio tecnico' };
+  if (/domande.*redazione/i.test(nome)) return { classe: 'redazione', testo: 'Domande per la redazione' };
+  if (/annotat/i.test(nome)) return { classe: 'lavoro', testo: 'Bozza con le correzioni annotate' };
+  if (/verifica|correzion/i.test(nome)) return { classe: 'lavoro', testo: 'Correzioni' };
+  if (/bozza|convers|format/i.test(nome)) return { classe: 'lavoro', testo: 'Documento convertito' };
+  return { classe: 'lavoro', testo: 'Documento' };
+}
+
+// Google Doc: si apre in Google Docs (serve un account Google con accesso alla cartella) o si
+// scarica in PDF; il Word resta solo per i file di domande, per chi risponde senza account Google.
 function pulsantiFile(id, tipo, nome) {
-  if (tipo === 'doc') return [
-    el('button', { classe: 'piccolo', testo: 'Word', click: function (e) { scarica(e.target, id, 'docx'); } }),
-    el('button', { classe: 'piccolo', testo: 'PDF', click: function (e) { scarica(e.target, id, 'pdf'); } })
-  ];
+  if (tipo === 'doc') {
+    var p = [
+      el('a', { classe: 'pulsante piccolo', href: 'https://docs.google.com/document/d/' + id + '/edit', target: '_blank', rel: 'noopener', testo: 'Apri Google Doc' }),
+      el('button', { classe: 'piccolo', testo: 'PDF', click: function (e) { scarica(e.target, id, 'pdf'); } })
+    ];
+    if (/domande/i.test(nome || '')) p.push(el('button', { classe: 'piccolo', testo: 'Word', click: function (e) { scarica(e.target, id, 'docx'); } }));
+    return p;
+  }
   if (tipo === 'foglio') return [el('button', { classe: 'piccolo', testo: 'Excel', click: function (e) { scarica(e.target, id, 'xlsx'); } })];
   return [el('button', { classe: 'piccolo', testo: 'Scarica', click: function (e) { scarica(e.target, id, ''); } })];
 }
